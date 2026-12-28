@@ -142,21 +142,30 @@ export default function App() {
     void audio.fetchLiveUkrainianStations();
   }, [audio]);
 
+  const handleLoadProgress = useCallback((pct: number) => {
+    setSplashProgress((prev) => Math.max(prev, Math.min(100, pct)));
+  }, []);
+
+  const handleEngineReady = useCallback(() => {
+    setSplashProgress(100);
+    setPhase((cur) => {
+      if (cur === 'splash') {
+        audio.startLobbyMusic();
+        return 'lobby';
+      }
+      return cur;
+    });
+  }, [audio]);
+
   useEffect(() => {
     if (phase !== 'splash') return;
-    const start = performance.now();
-    const duration = 2200;
-    const timer = window.setInterval(() => {
-      const elapsed = performance.now() - start;
-      const pct = Math.min(100, (elapsed / duration) * 100);
-      setSplashProgress(pct);
-      if (pct >= 100) {
-        window.clearInterval(timer);
-        setPhase('lobby');
-        audio.startLobbyMusic();
-      }
-    }, 45);
-    return () => window.clearInterval(timer);
+    // Safety cap in case a slow device takes longer to report first frame
+    const fallback = window.setTimeout(() => {
+      setSplashProgress(100);
+      setPhase((cur) => (cur === 'splash' ? 'lobby' : cur));
+      audio.startLobbyMusic();
+    }, 3800);
+    return () => window.clearTimeout(fallback);
   }, [phase, audio]);
 
   useEffect(() => {
@@ -296,6 +305,8 @@ export default function App() {
         onHudUpdate={setHud}
         onSelectHero={handleSelectHero}
         onSelectWeapon={handleSelectWeapon}
+        onLoadProgress={handleLoadProgress}
+        onReady={handleEngineReady}
         teleportTargetRef={teleportTargetRef}
         clearWantedRef={clearWantedRef}
         summonTrainRef={summonTrainRef}

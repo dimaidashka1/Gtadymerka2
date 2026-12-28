@@ -8,9 +8,19 @@ export interface ProceduralTextureSet {
   gravel: THREE.CanvasTexture;
   cemeteryPath: THREE.CanvasTexture;
   asphaltBump: THREE.CanvasTexture;
+  asphaltNormal: THREE.CanvasTexture;
+  asphaltRoughness: THREE.CanvasTexture;
   sidewalkBump: THREE.CanvasTexture;
+  sidewalkNormal: THREE.CanvasTexture;
+  sidewalkRoughness: THREE.CanvasTexture;
   facadeBump: THREE.CanvasTexture;
+  facadeNormal: THREE.CanvasTexture;
+  facadeRoughness: THREE.CanvasTexture;
+  gravelNormal: THREE.CanvasTexture;
+  snowNormal: THREE.CanvasTexture;
+  snowRoughness: THREE.CanvasTexture;
   granite: THREE.CanvasTexture;
+  graniteNormal: THREE.CanvasTexture;
   facadeHouseWarm: THREE.CanvasTexture;
   facadeHouseWhite: THREE.CanvasTexture;
   facadeApartment: THREE.CanvasTexture;
@@ -72,6 +82,80 @@ function finalizeTexture(
   }
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Converts a grayscale height canvas into a crisp tangent-space RGB normal map
+ * using a Sobel 3x3 gradient filter (for MeshStandardMaterial / MeshPhysicalMaterial normalMap).
+ */
+function heightCanvasToNormalCanvas(src: HTMLCanvasElement, strength = 2.2): HTMLCanvasElement {
+  const w = src.width;
+  const h = src.height;
+  const sCtx = src.getContext('2d')!;
+  const srcData = sCtx.getImageData(0, 0, w, h).data;
+  const [outC, outCtx] = makeCanvas(w, h);
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+
+  const sample = (x: number, y: number) => {
+    const wx = (x + w) % w;
+    const wy = (y + h) % h;
+    return srcData[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const nz = 1.0;
+      const invLen = 1.0 / Math.sqrt(dx * dx + dy * dy + nz * nz);
+
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round(((-dx * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round(((-dy * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round(((nz * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return outC;
+}
+
+/**
+ * Generates a linear PBR roughness map canvas from a height canvas.
+ * Lower areas (cracks/mortar) get rougher; raised polished peaks get slightly smoother.
+ */
+function heightToRoughnessCanvas(
+  src: HTMLCanvasElement,
+  lowRough = 0.94,
+  highRough = 0.62,
+): HTMLCanvasElement {
+  const w = src.width;
+  const h = src.height;
+  const srcData = src.getContext('2d')!.getImageData(0, 0, w, h).data;
+  const [outC, outCtx] = makeCanvas(w, h);
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+  for (let i = 0; i < w * h; i++) {
+    const t = srcData[i * 4] / 255;
+    const rVal = Math.round((lowRough + (highRough - lowRough) * t) * 255);
+    const idx = i * 4;
+    dst[idx] = rVal;
+    dst[idx + 1] = rVal;
+    dst[idx + 2] = rVal;
+    dst[idx + 3] = 255;
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return outC;
 }
 
 export function createProceduralTextures(maxAniso: number): ProceduralTextureSet {
@@ -141,6 +225,16 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextureSet
   aspCtx.fillRect(978, 0, 12, 1024);
   const asphalt = reg(finalizeTexture(aspC, maxAniso, 1, 28));
   const asphaltBump = reg(finalizeTexture(aspBC, maxAniso, 1, 28, true));
+  const asphaltNormal = reg(
+    finalizeTexture(heightCanvasToNormalCanvas(aspBC, 2.4), maxAniso, 1, 28, true),
+  );
+  const asphaltRoughC = heightToRoughnessCanvas(aspBC, 0.9, 0.56);
+  const arCtx = asphaltRoughC.getContext('2d')!;
+  // Tire-wear tracks are slightly smoother for realistic wet-winter sheen
+  arCtx.fillStyle = 'rgba(110,110,110,0.28)';
+  arCtx.fillRect(70, 0, 125, 512);
+  arCtx.fillRect(317, 0, 125, 512);
+  const asphaltRoughness = reg(finalizeTexture(asphaltRoughC, maxAniso, 1, 28, true));
 
   // 2. Crosswalk asphalt (high-res crisp zebra stripes)
   const [cwC, cwCtx] = makeCanvas(1024, 512);
@@ -187,6 +281,12 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextureSet
   }
   const sidewalk = reg(finalizeTexture(swC, maxAniso, 18, 18));
   const sidewalkBump = reg(finalizeTexture(swBC, maxAniso, 18, 18, true));
+  const sidewalkNormal = reg(
+    finalizeTexture(heightCanvasToNormalCanvas(swBC, 2.8), maxAniso, 18, 18, true),
+  );
+  const sidewalkRoughness = reg(
+    finalizeTexture(heightToRoughnessCanvas(swBC, 0.95, 0.68), maxAniso, 18, 18, true),
+  );
 
   // 4. Lush 512x512 Grass with layered blades & subtle wildflowers
   const [grC, grCtx] = makeCanvas(512, 512);
@@ -218,8 +318,11 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextureSet
     gvCtx.fillRect(Math.random() * 512, Math.random() * 512, w, 2 + Math.random() * 2);
   }
   const gravel = reg(finalizeTexture(gvC, maxAniso, 48, 2));
+  const gravelNormal = reg(
+    finalizeTexture(heightCanvasToNormalCanvas(gvC, 2.2), maxAniso, 48, 2, true),
+  );
 
-  // 5b. Facade stucco/brick micro-bump map for crisp sunlight grazing
+  // 5b. Facade stucco/brick micro-bump, normal & roughness maps for crisp sunlight grazing
   const [fbC, fbCtx] = makeCanvas(256, 256);
   fbCtx.fillStyle = '#808080';
   fbCtx.fillRect(0, 0, 256, 256);
@@ -232,6 +335,39 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextureSet
     }
   }
   const facadeBump = reg(finalizeTexture(fbC, maxAniso, 2, 2, true));
+  const facadeNormal = reg(
+    finalizeTexture(heightCanvasToNormalCanvas(fbC, 2.6), maxAniso, 2, 2, true),
+  );
+  const facadeRoughness = reg(
+    finalizeTexture(heightToRoughnessCanvas(fbC, 0.96, 0.74), maxAniso, 2, 2, true),
+  );
+
+  // 5c. Sculpted winter snow ripple normal & sparkle roughness maps
+  const [snHC, snHCtx] = makeCanvas(256, 256);
+  snHCtx.fillStyle = '#808080';
+  snHCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 4) {
+    for (let x = 0; x < 256; x += 4) {
+      const wave =
+        Math.sin(x * 0.049 + Math.sin(y * 0.0245) * 2.2) * 0.5 +
+        Math.cos(y * 0.0736 + x * 0.0245) * 0.35 +
+        (Math.random() - 0.5) * 0.25;
+      const v = Math.max(20, Math.min(240, Math.round(128 + wave * 62)));
+      snHCtx.fillStyle = `rgb(${v},${v},${v})`;
+      snHCtx.fillRect(x, y, 4, 4);
+    }
+  }
+  const snowNormal = reg(
+    finalizeTexture(heightCanvasToNormalCanvas(snHC, 1.9), maxAniso, 160, 160, true),
+  );
+  const snowRoughC = heightToRoughnessCanvas(snHC, 0.92, 0.54);
+  const snRCtx = snowRoughC.getContext('2d')!;
+  // Tiny crystalline snow glints (very smooth specs)
+  snRCtx.fillStyle = '#242424';
+  for (let i = 0; i < 420; i++) {
+    snRCtx.fillRect(Math.random() * 256, Math.random() * 256, 1.5, 1.5);
+  }
+  const snowRoughness = reg(finalizeTexture(snowRoughC, maxAniso, 160, 160, true));
 
   // 6. Cemetery stone path
   const [cpC, cpCtx] = makeCanvas(512, 512);
@@ -249,7 +385,7 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextureSet
   }
   const cemeteryPath = reg(finalizeTexture(cpC, maxAniso, 3, 12));
 
-  // 7. Polished dark granite
+  // 7. Polished dark granite + normal map
   const [gnC, gnCtx] = makeCanvas(256, 256);
   gnCtx.fillStyle = '#1b1e24';
   gnCtx.fillRect(0, 0, 256, 256);
@@ -259,6 +395,9 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextureSet
     gnCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
   }
   const granite = reg(finalizeTexture(gnC, maxAniso));
+  const graniteNormal = reg(
+    finalizeTexture(heightCanvasToNormalCanvas(gnC, 1.5), maxAniso, 1, 1, true),
+  );
 
   // 8. Private Village House Facades (warm brick & cozy whitewashed plaster)
   const buildVillageHouseFacade = (wallHex: string, trimHex: string) => {
@@ -717,9 +856,19 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextureSet
     gravel,
     cemeteryPath,
     asphaltBump,
+    asphaltNormal,
+    asphaltRoughness,
     sidewalkBump,
+    sidewalkNormal,
+    sidewalkRoughness,
     facadeBump,
+    facadeNormal,
+    facadeRoughness,
+    gravelNormal,
+    snowNormal,
+    snowRoughness,
     granite,
+    graniteNormal,
     facadeHouseWarm,
     facadeHouseWhite,
     facadeApartment,

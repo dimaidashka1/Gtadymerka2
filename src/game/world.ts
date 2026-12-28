@@ -25,6 +25,7 @@ import {
   LoopSample,
   RailwayLoop,
 } from './trainSystem';
+import { buildWorldExtras } from './worldExtras';
 
 export interface DriveableCar {
   id: string;
@@ -230,7 +231,9 @@ export interface DymerkaWorld {
 export function buildDymerkaWorld(
   scene: THREE.Scene,
   maxAniso: number,
+  options?: { isMobile?: boolean },
 ): DymerkaWorld {
+  const isMobile = Boolean(options?.isMobile);
   const textures = createProceduralTextures(maxAniso);
   const colliders: AABBCollider[] = [];
   const disposableGeos: THREE.BufferGeometry[] = [];
@@ -375,16 +378,17 @@ export function buildDymerkaWorld(
   const sunLight = new THREE.DirectionalLight('#ffd1a6', 1.48);
   sunLight.position.copy(sunLightOffset);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  const shadowSize = isMobile ? 1024 : 2048;
+  sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 6;
-  sunLight.shadow.camera.far = 230;
-  const sd = 92;
+  sunLight.shadow.camera.far = 220;
+  const sd = isMobile ? 68 : 92;
   sunLight.shadow.camera.left = -sd;
   sunLight.shadow.camera.right = sd;
   sunLight.shadow.camera.top = sd;
   sunLight.shadow.camera.bottom = -sd;
-  sunLight.shadow.bias = -0.0004;
-  sunLight.shadow.normalBias = 0.028;
+  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.normalBias = 0.032;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -392,8 +396,11 @@ export function buildDymerkaWorld(
   const groundMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.grass,
-      roughness: 0.94,
-      metalness: 0.01,
+      normalMap: textures.snowNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: textures.snowRoughness,
+      roughness: 1.0,
+      metalness: 0.02,
     }),
   );
   groundMat.onBeforeCompile = (shader) => {
@@ -454,10 +461,11 @@ export function buildDymerkaWorld(
   const sidewalkMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.sidewalk,
-      bumpMap: textures.sidewalkBump,
-      bumpScale: 0.045,
-      roughness: 0.82,
-      metalness: 0.03,
+      normalMap: textures.sidewalkNormal,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: textures.sidewalkRoughness,
+      roughness: 1.0,
+      metalness: 0.04,
     }),
   );
   const plaza = new THREE.Mesh(
@@ -468,16 +476,17 @@ export function buildDymerkaWorld(
   plaza.receiveShadow = true;
   scene.add(plaza);
 
-  // Subtle satin bump-mapped asphalt with Fresnel wet-puddle sky reflection (eye-comfort, zero blinding glare)
+  // Subtle satin PBR normal/roughness-mapped asphalt with Fresnel wet-puddle sky reflection (zero blinding glare)
   const roadMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       map: textures.asphalt,
-      bumpMap: textures.asphaltBump,
-      bumpScale: 0.032,
-      roughness: 0.68,
-      metalness: 0.06,
-      clearcoat: 0.14,
-      clearcoatRoughness: 0.42,
+      normalMap: textures.asphaltNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.asphaltRoughness,
+      roughness: 1.0,
+      metalness: 0.08,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.4,
     }),
   );
   roadMat.onBeforeCompile = (shader) => {
@@ -643,11 +652,32 @@ export function buildDymerkaWorld(
   const fenceWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#78563a', roughness: 0.9 }));
   const roofPalette = ['#8b3a2b', '#334155', '#2b593c', '#9a4f2b'];
   const houseMats = [
-    trackMat(new THREE.MeshStandardMaterial({ map: textures.facadeHouseWarm, roughness: 0.85, metalness: 0.02 })),
-    trackMat(new THREE.MeshStandardMaterial({ map: textures.facadeHouseWhite, roughness: 0.88, metalness: 0.02 })),
+    trackMat(new THREE.MeshStandardMaterial({
+      map: textures.facadeHouseWarm,
+      normalMap: textures.facadeNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: textures.facadeRoughness,
+      roughness: 1.0,
+      metalness: 0.03,
+    })),
+    trackMat(new THREE.MeshStandardMaterial({
+      map: textures.facadeHouseWhite,
+      normalMap: textures.facadeNormal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: textures.facadeRoughness,
+      roughness: 1.0,
+      metalness: 0.02,
+    })),
   ];
   const apartmentMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: textures.facadeApartment, roughness: 0.78, metalness: 0.05 }),
+    new THREE.MeshStandardMaterial({
+      map: textures.facadeApartment,
+      normalMap: textures.facadeNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: textures.facadeRoughness,
+      roughness: 1.0,
+      metalness: 0.06,
+    }),
   );
 
   const chargingStationPos = new THREE.Vector3(22.8, 0.45, 57.2);
@@ -689,10 +719,12 @@ export function buildDymerkaWorld(
     rug.receiveShadow = true;
     g.add(rug);
 
-    // Ceiling warm interior light
-    const pLight = new THREE.PointLight('#fed7aa', isHeroesHome ? 1.6 : 1.1, 11, 2);
-    pLight.position.set(0, h * 0.75, 0);
-    g.add(pLight);
+    // Ceiling warm interior light (only allocate real PointLight inside Heroes' Home for fast Redmi shaders!)
+    if (isHeroesHome) {
+      const pLight = new THREE.PointLight('#fed7aa', 1.8, 12, 2);
+      pLight.position.set(0, h * 0.75, 0);
+      g.add(pLight);
+    }
 
     // Interior furniture inside every house!
     const tableMat = trackMat(new THREE.MeshStandardMaterial({ color: '#52341b', roughness: 0.8 }));
@@ -1135,7 +1167,13 @@ export function buildDymerkaWorld(
     yard.receiveShadow = true;
     g.add(yard);
 
-    const hallMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.facadeCocaCola, roughness: 0.65 }));
+    const hallMat = trackMat(new THREE.MeshStandardMaterial({
+      map: textures.facadeCocaCola,
+      normalMap: textures.facadeNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.62,
+      metalness: 0.14,
+    }));
     const mainHall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(30, 10.5, 22)), hallMat);
     mainHall.position.set(4, 5.25, 0);
     mainHall.castShadow = true;
@@ -1181,7 +1219,13 @@ export function buildDymerkaWorld(
     yard.receiveShadow = true;
     g.add(yard);
 
-    const whMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.facadeWarehouse, roughness: 0.72 }));
+    const whMat = trackMat(new THREE.MeshStandardMaterial({
+      map: textures.facadeWarehouse,
+      normalMap: textures.facadeNormal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.68,
+      metalness: 0.22,
+    }));
     const wh1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(26, 8.2, 16)), whMat);
     wh1.position.set(4, 4.1, -9);
     wh1.castShadow = true;
@@ -1954,8 +1998,8 @@ export function buildDymerkaWorld(
     const bulb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.14, 0.24)), glowMat);
     bulb.position.set(dir * 0.85, 5.02, 0);
     lg.add(bulb);
-    if (idx < 4) {
-      const pLight = new THREE.PointLight('#ffd28a', 0, 22, 1.8);
+    if (idx < 2) {
+      const pLight = new THREE.PointLight('#ffd28a', 0, 26, 1.8);
       pLight.position.set(dir * 0.85, 4.7, 0);
       lg.add(pLight);
       streetLampLights.push(pLight);
@@ -1974,7 +2018,13 @@ export function buildDymerkaWorld(
   const segRailGeo = trackGeo(new THREE.BoxGeometry(railStep + 0.5, 0.14, 0.16));
   const segBallastGeo = trackGeo(new THREE.BoxGeometry(railStep + 0.6, 0.14, 6.0));
   const railMat = trackMat(new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.72, roughness: 0.38 }));
-  const ballastMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.gravel, roughness: 0.95 }));
+  const ballastMat = trackMat(new THREE.MeshStandardMaterial({
+    map: textures.gravel,
+    normalMap: textures.gravelNormal,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.94,
+    metalness: 0.04,
+  }));
 
   const ballastInst = new THREE.InstancedMesh(segBallastGeo, ballastMat, railCount);
   const railLeftInst = new THREE.InstancedMesh(segRailGeo, railMat, railCount);
@@ -2200,9 +2250,11 @@ export function buildDymerkaWorld(
 
   const graniteMat = trackMat(new THREE.MeshPhysicalMaterial({
     map: textures.granite,
+    normalMap: textures.graniteNormal,
+    normalScale: new THREE.Vector2(0.65, 0.65),
     roughness: 0.34,
-    metalness: 0.12,
-    clearcoat: 0.3,
+    metalness: 0.14,
+    clearcoat: 0.32,
   }));
   const goldTrimMat = trackMat(new THREE.MeshStandardMaterial({
     color: '#c8a96e',
@@ -2353,30 +2405,48 @@ export function buildDymerkaWorld(
     treePositions.push({ x: tx, z: tz, scale: 0.92, cypress: false });
   });
 
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.32, 2.2, 8));
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.32, 2.2, 7));
   const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#4a3525', roughness: 0.92 }));
-  const canopyGeo = trackGeo(new THREE.ConeGeometry(1.55, 4.2, 9));
-  const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2b5930', roughness: 0.85 }));
+  const canopyGeo = trackGeo(new THREE.ConeGeometry(1.65, 3.6, 8));
+  const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1f4d2c', roughness: 0.86 }));
+  const snowCapGeo = trackGeo(new THREE.ConeGeometry(1.22, 1.55, 8));
+  const snowCapMat = trackMat(new THREE.MeshStandardMaterial({ color: '#edf4fc', roughness: 0.82, metalness: 0.02 }));
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treePositions.length);
   const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treePositions.length);
+  const canopyUpper = new THREE.InstancedMesh(canopyGeo, canopyMat, treePositions.length);
+  const snowCaps = new THREE.InstancedMesh(snowCapGeo, snowCapMat, treePositions.length);
   const cColor = new THREE.Color();
 
   treePositions.forEach((tp, idx) => {
+    dummy.rotation.set(0, (idx * 1.1) % (Math.PI * 2), 0);
     dummy.position.set(tp.x, 1.1 * tp.scale, tp.z);
     dummy.scale.set(tp.scale, tp.scale, tp.scale);
     dummy.updateMatrix();
     trunks.setMatrixAt(idx, dummy.matrix);
 
-    const cyScaleX = tp.cypress ? tp.scale * 0.65 : tp.scale * 1.15;
-    const cyScaleY = tp.cypress ? tp.scale * 1.55 : tp.scale * 1.0;
-    dummy.position.set(tp.x, (2.2 + (1.8 * cyScaleY) / tp.scale) * tp.scale, tp.z);
+    const cyScaleX = tp.cypress ? tp.scale * 0.68 : tp.scale * 1.15;
+    const cyScaleY = tp.cypress ? tp.scale * 1.25 : tp.scale * 0.92;
+    dummy.position.set(tp.x, (2.2 + 1.2 * cyScaleY / tp.scale) * tp.scale, tp.z);
     dummy.scale.set(cyScaleX, cyScaleY, cyScaleX);
     dummy.updateMatrix();
     canopies.setMatrixAt(idx, dummy.matrix);
 
-    cColor.setHSL(0.32 + (idx % 5) * 0.015, 0.42, tp.cypress ? 0.22 : 0.28 + (idx % 3) * 0.03);
+    // Upper pine tier
+    dummy.position.set(tp.x, (3.4 + 1.45 * cyScaleY / tp.scale) * tp.scale, tp.z);
+    dummy.scale.set(cyScaleX * 0.72, cyScaleY * 0.8, cyScaleX * 0.72);
+    dummy.updateMatrix();
+    canopyUpper.setMatrixAt(idx, dummy.matrix);
+
+    // Crisp winter snow cap resting on upper pine tier
+    dummy.position.set(tp.x, (4.35 + 1.5 * cyScaleY / tp.scale) * tp.scale, tp.z);
+    dummy.scale.set(cyScaleX * 0.76, cyScaleY * 0.65, cyScaleX * 0.76);
+    dummy.updateMatrix();
+    snowCaps.setMatrixAt(idx, dummy.matrix);
+
+    cColor.setHSL(0.35 + (idx % 5) * 0.014, 0.36, tp.cypress ? 0.19 : 0.23 + (idx % 3) * 0.025);
     canopies.setColorAt(idx, cColor);
+    canopyUpper.setColorAt(idx, cColor);
 
     if (Math.abs(tp.x) < 130 && Math.abs(tp.z) < 120) {
       colliders.push({
@@ -2387,11 +2457,263 @@ export function buildDymerkaWorld(
       });
     }
   });
+  dummy.rotation.set(0, 0, 0);
   trunks.computeBoundingSphere();
   canopies.computeBoundingSphere();
-  trunks.castShadow = true;
+  canopyUpper.computeBoundingSphere();
+  snowCaps.computeBoundingSphere();
+  trunks.castShadow = !isMobile;
   canopies.castShadow = true;
-  scene.add(trunks, canopies);
+  canopyUpper.castShadow = !isMobile;
+  scene.add(trunks, canopies, canopyUpper, snowCaps);
+
+  // --- 8b. ULTRA-RICH WINTER VILLAGE DETAIL PACK (GPU-INSTANCED, LOW DRAW CALLS) ---
+  const snowDriftMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#eef4fc', roughness: 0.88, metalness: 0.02 }),
+  );
+  // 1) Sculpted snowdrifts lining roads, sidewalks & yards (440 mounds)
+  const driftGeo = trackGeo(new THREE.SphereGeometry(1.0, 9, 6));
+  const driftCount = 440;
+  const drifts = new THREE.InstancedMesh(driftGeo, snowDriftMat, driftCount);
+  for (let i = 0; i < driftCount; i++) {
+    const s1 = Math.sin(i * 91.37) * 43758.5453;
+    const s2 = Math.sin(i * 47.19 + 3.1) * 43758.5453;
+    const r1 = s1 - Math.floor(s1);
+    const r2 = s2 - Math.floor(s2);
+    let dx = 0;
+    let dz = 0;
+    if (i < 160) {
+      // Along central N-S avenue curbs
+      dx = (i % 2 === 0 ? -1 : 1) * (6.9 + r1 * 1.6);
+      dz = -95 + r2 * 225;
+      if (Math.abs(dz - 10.5) < 7.5 || Math.abs(dz + 20) < 6.5) dz += 16;
+    } else if (i < 280) {
+      // Along E-W road curbs
+      dx = -130 + r1 * 260;
+      dz = 10.5 + (i % 2 === 0 ? -1 : 1) * (6.9 + r2 * 1.8);
+      if (Math.abs(dx) < 8) dx += 18;
+    } else {
+      // Village yards & railway embankment
+      dx = (r1 - 0.5) * 280;
+      dz = (r2 - 0.5) * 220;
+      if (Math.abs(dx) < 6.8 || Math.abs(dz - 10.5) < 6.8 || Math.abs(dz + 20) < 4.5) {
+        dx += 16;
+      }
+    }
+    const sx = 1.1 + (i % 5) * 0.45;
+    const sy = 0.16 + (i % 3) * 0.08;
+    const sz = 0.8 + (i % 4) * 0.35;
+    dummy.position.set(dx, sy * 0.35, dz);
+    dummy.scale.set(sx, sy, sz);
+    dummy.rotation.set(0, r1 * Math.PI, 0);
+    dummy.updateMatrix();
+    drifts.setMatrixAt(i, dummy.matrix);
+  }
+  drifts.receiveShadow = true;
+  drifts.computeBoundingSphere();
+  scene.add(drifts);
+
+  // 2) Wooden winter village fence posts along plots (240 posts)
+  const fenceGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.05, 0.14));
+  const fenceMat = trackMat(new THREE.MeshStandardMaterial({ color: '#6b4c32', roughness: 0.9 }));
+  const fenceLines: [number, number, number, number][] = [
+    [-46, 20, -46, 62],
+    [34, 24, 34, 68],
+    [-40, -34, -8, -34],
+    [14, -34, 54, -34],
+    [-16, 42, -16, 68],
+    [38, -42, 66, -42],
+  ];
+  const fenceCoords: [number, number][] = [];
+  fenceLines.forEach(([x1, z1, x2, z2]) => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(2, Math.floor(len / 2.2));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      fenceCoords.push([x1 + (x2 - x1) * t, z1 + (z2 - z1) * t]);
+    }
+  });
+  const fencePosts = new THREE.InstancedMesh(fenceGeo, fenceMat, fenceCoords.length);
+  const fenceSnow = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.18, 0.08, 0.18)),
+    snowDriftMat,
+    fenceCoords.length,
+  );
+  fenceCoords.forEach(([fx, fz], idx) => {
+    dummy.position.set(fx, 0.52, fz);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    fencePosts.setMatrixAt(idx, dummy.matrix);
+    dummy.position.set(fx, 1.08, fz);
+    dummy.updateMatrix();
+    fenceSnow.setMatrixAt(idx, dummy.matrix);
+  });
+  fencePosts.computeBoundingSphere();
+  fenceSnow.computeBoundingSphere();
+  scene.add(fencePosts, fenceSnow);
+
+  // 3) Roadside reflective bollards with red winter caps (180 bollards)
+  const bollardCoords: [number, number][] = [];
+  for (let z = -120; z <= 140; z += 14) {
+    if (Math.abs(z - 10.5) < 8 || Math.abs(z + 20) < 6) continue;
+    bollardCoords.push([-5.9, z], [5.9, z]);
+  }
+  for (let x = -140; x <= 140; x += 14) {
+    if (Math.abs(x) < 7.5 || Math.abs(x - 71) < 6) continue;
+    bollardCoords.push([x, 4.9], [x, 16.1]);
+  }
+  for (let z = 180; z <= 1500; z += 85) {
+    bollardCoords.push([-5.9, z], [5.9, z]);
+  }
+  const bollardBodyMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45 }));
+  const bollardCapMat = trackMat(new THREE.MeshBasicMaterial({ color: '#ef4444' }));
+  const bollards = new THREE.InstancedMesh(
+    trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.86, 6)),
+    bollardBodyMat,
+    bollardCoords.length,
+  );
+  const bollardCaps = new THREE.InstancedMesh(
+    trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.14, 6)),
+    bollardCapMat,
+    bollardCoords.length,
+  );
+  bollardCoords.forEach(([bx, bz], idx) => {
+    dummy.position.set(bx, 0.43, bz);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    bollards.setMatrixAt(idx, dummy.matrix);
+    dummy.position.set(bx, 0.78, bz);
+    dummy.updateMatrix();
+    bollardCaps.setMatrixAt(idx, dummy.matrix);
+  });
+  bollards.computeBoundingSphere();
+  bollardCaps.computeBoundingSphere();
+  scene.add(bollards, bollardCaps);
+
+  // 4) Festive winter fairy-light garland bulbs across central avenue
+  const garlandZ = [-14, 4, 22, 40, 58];
+  const bulbsPerLine = 14;
+  const totalBulbs = garlandZ.length * bulbsPerLine;
+  const bulbGeo = trackGeo(new THREE.SphereGeometry(0.11, 6, 5));
+  const bulbMat = trackMat(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+  const garlandBulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, totalBulbs);
+  const wireMat = trackMat(new THREE.LineBasicMaterial({ color: '#1e293b', transparent: true, opacity: 0.6 }));
+  const bulbPalette = [new THREE.Color('#fde047'), new THREE.Color('#38bdf8'), new THREE.Color('#fb7185'), new THREE.Color('#6ee7b7')];
+  let bIdx = 0;
+  garlandZ.forEach((gz) => {
+    const wirePts: THREE.Vector3[] = [];
+    for (let i = 0; i < bulbsPerLine; i++) {
+      const t = i / (bulbsPerLine - 1);
+      const bx = -6.2 + t * 12.4;
+      const sag = Math.sin(t * Math.PI) * 0.85;
+      const by = 5.45 - sag;
+      wirePts.push(new THREE.Vector3(bx, by + 0.08, gz));
+      dummy.position.set(bx, by, gz);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      garlandBulbs.setMatrixAt(bIdx, dummy.matrix);
+      garlandBulbs.setColorAt(bIdx, bulbPalette[bIdx % bulbPalette.length]);
+      bIdx++;
+    }
+    const wGeo = trackGeo(new THREE.BufferGeometry().setFromPoints(wirePts));
+    scene.add(new THREE.Line(wGeo, wireMat));
+  });
+  garlandBulbs.computeBoundingSphere();
+  scene.add(garlandBulbs);
+
+  // 5) Detailed winter snowmen in yards & central square (8 snowmen)
+  const carrotMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.5 }));
+  const scarfRedMat = trackMat(new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.7 }));
+  const scarfBlueMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.7 }));
+  const coalMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.85 }));
+  const hatGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.34, 8));
+  const snowmanSpots: [number, number, number][] = [
+    [9.2, 24.5, 0.6],
+    [13.5, 53.5, -0.4],
+    [-9.5, 34.5, 1.2],
+    [22.5, 48.0, 2.1],
+    [-19.5, 56.0, 0.2],
+    [53.0, 31.0, -1.0],
+    [16.0, -11.5, 0.0],
+    [-58.0, -76.0, 0.8],
+  ];
+  snowmanSpots.forEach(([sx, sz, sYaw], idx) => {
+    const sm = new THREE.Group();
+    sm.position.set(sx, 0, sz);
+    sm.rotation.y = sYaw;
+    const b1 = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.46, 10, 8)), snowDriftMat);
+    b1.position.y = 0.4;
+    const b2 = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.34, 10, 8)), snowDriftMat);
+    b2.position.y = 1.02;
+    const b3 = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 10, 8)), snowDriftMat);
+    b3.position.y = 1.48;
+    const scarf = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.22, 0.06, 6, 10)),
+      idx % 2 === 0 ? scarfRedMat : scarfBlueMat,
+    );
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.y = 1.28;
+    const nose = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.045, 0.24, 6)), carrotMat);
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, 1.48, 0.28);
+    const hat = new THREE.Mesh(hatGeo, coalMat);
+    hat.position.y = 1.78;
+    const e1 = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 6, 5)), coalMat);
+    e1.position.set(-0.08, 1.54, 0.2);
+    const e2 = e1.clone();
+    e2.position.x = 0.08;
+    sm.add(b1, b2, b3, scarf, nose, hat, e1, e2);
+    scene.add(sm);
+  });
+
+  // 6) Snow-dusted wooden benches along avenue, square & station platform (12 benches)
+  const benchSeatGeo = trackGeo(new THREE.BoxGeometry(1.75, 0.09, 0.52));
+  const benchBackGeo = trackGeo(new THREE.BoxGeometry(1.75, 0.48, 0.08));
+  const benchLegGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.45, 0.46));
+  const benchSnowGeo = trackGeo(new THREE.BoxGeometry(1.72, 0.05, 0.48));
+  const benchSpots: [number, number, number][] = [
+    [-7.6, 18, Math.PI / 2],
+    [7.6, 18, -Math.PI / 2],
+    [-7.6, 38, Math.PI / 2],
+    [7.6, 38, -Math.PI / 2],
+    [12, -13.2, 0],
+    [34, -13.2, 0],
+    [-16, 20, Math.PI],
+    [16, 20, Math.PI],
+    [-68, -80, 0],
+    [-74, -80, 0],
+    [52, 22, -Math.PI / 2],
+    [60, 44, Math.PI / 2],
+  ];
+  benchSpots.forEach(([bx, bz, bYaw]) => {
+    const bg = new THREE.Group();
+    bg.position.set(bx, bz === -13.2 ? 0.4 : 0, bz);
+    bg.rotation.y = bYaw;
+    const seat = new THREE.Mesh(benchSeatGeo, fenceMat);
+    seat.position.y = 0.45;
+    const back = new THREE.Mesh(benchBackGeo, fenceMat);
+    back.position.set(0, 0.72, -0.22);
+    const l1 = new THREE.Mesh(benchLegGeo, coalMat);
+    l1.position.set(-0.7, 0.22, 0);
+    const l2 = l1.clone();
+    l2.position.x = 0.7;
+    const sn = new THREE.Mesh(benchSnowGeo, snowDriftMat);
+    sn.position.y = 0.51;
+    bg.add(seat, back, l1, l2, sn);
+    scene.add(bg);
+  });
+
+  // 7) Village chimney origins (rendered via 100% GPU smoke particles inside worldExtras)
+  const chimneyOrigins: [number, number, number][] = [
+    [20, 7.6, 56],
+    [-22, 7.2, 54],
+    [22, 7.2, 28],
+    [-22, 7.2, 32],
+    [-24, 7.4, -38],
+    [26, 7.4, -38],
+  ];
 
   // --- 9. CARS (PARKED + NPC TRAFFIC + POLICE CRUISERS + COCA-COLA TRUCK) ---
   const cars: DriveableCar[] = [];
@@ -3157,35 +3479,25 @@ export function buildDymerkaWorld(
   hillRing.position.set(0, 0, 0);
   scene.add(hillRing);
 
-  // --- 10c. WINTER FALLING SNOWFLAKES (520 swirling crystals across 5x5 km) ---
-  const moteCount = 520;
-  const motePositions = new Float32Array(moteCount * 3);
-  for (let i = 0; i < moteCount; i++) {
-    motePositions[i * 3] = (Math.random() - 0.5) * 96;
-    motePositions[i * 3 + 1] = Math.random() * 26;
-    motePositions[i * 3 + 2] = (Math.random() - 0.5) * 96;
-  }
-  const moteGeo = trackGeo(new THREE.BufferGeometry());
-  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-  const moteMat = trackMat(
-    new THREE.PointsMaterial({
-      color: '#ffffff',
-      size: 0.22,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    }),
-  );
-  const motes = new THREE.Points(moteGeo, moteMat);
-  motes.frustumCulled = false;
-  scene.add(motes);
+  // --- 10c. PROCEDURAL GEOMETRY, VOLUMETRIC LIGHT & 100% GPU PARTICLE SYSTEMS ---
+  const worldExtras = buildWorldExtras({
+    scene,
+    isMobile,
+    lampCoords,
+    wifiTowerPos,
+    memorialPos,
+    chimneyOrigins,
+    cityBillboardTex: textures.cityBillboard,
+    snowNormalTex: textures.snowNormal,
+    graniteNormalTex: textures.graniteNormal,
+  });
 
   // --- 10d. CRISP ARCHITECTURAL & VEHICLE EDGE OUTLINES ("красиві обводки") ---
   const edgeOutlineMat = trackMat(
     new THREE.LineBasicMaterial({
       color: '#101827',
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.24,
     }),
   );
   const pendingEdgeTargets: THREE.Mesh[] = [];
@@ -3200,12 +3512,14 @@ export function buildDymerkaWorld(
     const p = mesh.geometry.parameters;
     const maxDim = Math.max(p.width, p.height, p.depth);
     const minDim = Math.min(p.width, p.height, p.depth);
-    if (maxDim >= 1.1 && maxDim <= 64 && minDim >= 0.12) {
+    if (maxDim >= (isMobile ? 2.8 : 1.5) && maxDim <= 64 && minDim >= 0.2) {
       pendingEdgeTargets.push(mesh);
     }
   });
   const edgeGeoCache = new Map<string, THREE.EdgesGeometry>();
-  for (const mesh of pendingEdgeTargets) {
+  const maxEdges = isMobile ? 85 : 160;
+  for (let i = 0; i < Math.min(pendingEdgeTargets.length, maxEdges); i++) {
+    const mesh = pendingEdgeTargets[i];
     const p = (mesh.geometry as THREE.BoxGeometry).parameters;
     const key = `${p.width.toFixed(2)}_${p.height.toFixed(2)}_${p.depth.toFixed(2)}`;
     let eg = edgeGeoCache.get(key);
@@ -3237,8 +3551,6 @@ export function buildDymerkaWorld(
       targetScene.fog = new THREE.FogExp2('#c4a4b4', 0.00095);
       rimLight.color.set('#93c5fd');
       rimLight.intensity = 0.48;
-      moteMat.color.set('#fff1f2');
-      moteMat.opacity = 0.84;
       hillRingMat.color.set('#b7c7db');
       streetLampGlows.forEach((m) => m.color.set('#fde68a'));
       streetLampLights.forEach((l) => (l.intensity = 1.6));
@@ -3259,8 +3571,6 @@ export function buildDymerkaWorld(
       targetScene.fog = new THREE.FogExp2('#cde0f2', 0.00075);
       rimLight.color.set('#a8cfff');
       rimLight.intensity = 0.36;
-      moteMat.color.set('#ffffff');
-      moteMat.opacity = 0.88;
       hillRingMat.color.set('#c4d6eb');
       streetLampGlows.forEach((m) => m.color.set('#94a3b8'));
       streetLampLights.forEach((l) => (l.intensity = 0));
@@ -3281,13 +3591,12 @@ export function buildDymerkaWorld(
       targetScene.fog = new THREE.FogExp2('#16233c', 0.0011);
       rimLight.color.set('#5eead4');
       rimLight.intensity = 0.34;
-      moteMat.color.set('#dbeafe');
-      moteMat.opacity = 0.74;
       hillRingMat.color.set('#364c6b');
       streetLampGlows.forEach((m) => m.color.set('#fef08a'));
       streetLampLights.forEach((l) => (l.intensity = 2.6));
       cars.forEach((c) => c.headlights.color.set('#ffffff'));
     }
+    worldExtras.setTimeOfDay(mode);
   };
   setTimeOfDay('sunset', scene);
 
@@ -3422,21 +3731,9 @@ export function buildDymerkaWorld(
     skyUniforms.uTime.value = elapsed;
     waterUniforms.uTime.value = elapsed;
 
-    // Keep sky dome, falling snow & tight directional shadow frustum following the player across 5x5 km
+    // Keep sky dome, volumetric shafts, GPU snowstorm & shadow frustum synced to player (0 CPU vertex loops!)
     skyMesh.position.set(playerX, 0, playerZ);
-    motes.position.set(playerX, 0, playerZ);
-    const sAttr = moteGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < moteCount; i++) {
-      let sy = sAttr.getY(i) - (3.4 + (i % 5) * 0.45) * dt;
-      let sx = sAttr.getX(i) + Math.sin(elapsed * 0.9 + i) * 0.65 * dt;
-      if (sy < 0.05) {
-        sy = 25.5;
-        sx = (Math.random() - 0.5) * 96;
-      }
-      sAttr.setX(i, sx);
-      sAttr.setY(i, sy);
-    }
-    sAttr.needsUpdate = true;
+    worldExtras.update(elapsed, playerX, playerZ);
 
     const snapX = Math.round(playerX / 4) * 4;
     const snapZ = Math.round(playerZ / 4) * 4;
@@ -3894,6 +4191,7 @@ export function buildDymerkaWorld(
   };
 
   const dispose = () => {
+    worldExtras.dispose();
     textures.dispose();
     extraTextures.forEach((t) => t.dispose());
     npcs.forEach((n) => n.rig.textures.forEach((t) => t.dispose()));

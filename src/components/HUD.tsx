@@ -36,6 +36,11 @@ import {
   Heart,
   Swords,
   Ambulance,
+  ArrowUp,
+  LogOut,
+  Bell,
+  Megaphone,
+  Footprints,
 } from 'lucide-react';
 import {
   HERO_CHARACTERS,
@@ -142,8 +147,25 @@ export const HUD: React.FC<HUDProps> = ({
 
   const stickPointerId = useRef<number | null>(null);
   const stickCenter = useRef({ x: 0, y: 0 });
+  const stickYRef = useRef(0);
+  const pedalYRef = useRef(0);
+  const [gasPressed, setGasPressed] = useState(false);
+  const [brakePressed, setBrakePressed] = useState(false);
   const lookPointerId = useRef<number | null>(null);
   const lastLookPos = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
+    if (!hud.inVehicle) {
+      pedalYRef.current = 0;
+      setGasPressed(false);
+      setBrakePressed(false);
+      touchInputRef.current.moveY = stickYRef.current;
+    }
+  }, [hud.inVehicle, touchInputRef]);
+
+  const syncMoveY = () => {
+    touchInputRef.current.moveY = pedalYRef.current !== 0 ? pedalYRef.current : stickYRef.current;
+  };
 
   useEffect(() => {
     const hasTouch =
@@ -198,15 +220,16 @@ export const HUD: React.FC<HUDProps> = ({
     if (e.pointerId !== stickPointerId.current) return;
     stickPointerId.current = null;
     setStickOffset({ x: 0, y: 0 });
+    stickYRef.current = 0;
     touchInputRef.current.moveX = 0;
-    touchInputRef.current.moveY = 0;
+    syncMoveY();
     if (!sprintLocked) {
       touchInputRef.current.sprint = false;
     }
   };
 
   const updateStick = (cx: number, cy: number) => {
-    const maxR = 44;
+    const maxR = 46;
     let dx = cx - stickCenter.current.x;
     let dy = cy - stickCenter.current.y;
     const dist = Math.hypot(dx, dy);
@@ -216,7 +239,8 @@ export const HUD: React.FC<HUDProps> = ({
     }
     setStickOffset({ x: dx, y: dy });
     touchInputRef.current.moveX = dx / maxR;
-    touchInputRef.current.moveY = dy / maxR;
+    stickYRef.current = dy / maxR;
+    syncMoveY();
     touchInputRef.current.sprint = sprintLocked || dist > maxR * 0.86;
   };
 
@@ -1404,30 +1428,56 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
-      {/* BOTTOM CONTROLS */}
-      <div className="relative z-20 flex items-end justify-between gap-3">
-        <div className="w-32 md:w-36 flex items-end">
+      {/* BOTTOM CONTROLS (ERGONOMIC ANDROID REDMI LANDSCAPE LAYOUT) */}
+      <div className="relative z-20 flex items-end justify-between gap-2 pb-0.5">
+        {/* LEFT THUMB: Large analog joystick + sprint toggle */}
+        <div className="flex items-end gap-2">
           {showTouchPad && (
-            <div
-              onPointerDown={handleStickDown}
-              onPointerMove={handleStickMove}
-              onPointerUp={handleStickUp}
-              onPointerCancel={handleStickUp}
-              className="pointer-events-auto relative w-28 h-28 rounded-full bg-slate-900/68 border-2 border-white/22 flex items-center justify-center touch-none"
-            >
+            <>
               <div
-                style={{
-                  transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
-                }}
-                className="w-12 h-12 rounded-full bg-amber-400/90 border-2 border-white shadow-lg"
-              />
-            </div>
+                onPointerDown={handleStickDown}
+                onPointerMove={handleStickMove}
+                onPointerUp={handleStickUp}
+                onPointerCancel={handleStickUp}
+                className="pointer-events-auto relative w-32 h-32 rounded-full bg-slate-950/65 border-2 border-white/25 shadow-[0_0_0_2px_rgba(0,0,0,0.55),inset_0_2px_12px_rgba(0,0,0,0.5)] flex items-center justify-center touch-none"
+              >
+                <span className="absolute top-2 left-1/2 -translate-x-1/2 text-[10px] text-white/45 font-bold pointer-events-none">▲</span>
+                <span className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] text-white/45 font-bold pointer-events-none">▼</span>
+                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-white/45 font-bold pointer-events-none">◀</span>
+                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-white/45 font-bold pointer-events-none">▶</span>
+                <div
+                  style={{
+                    transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
+                  }}
+                  className="w-14 h-14 rounded-full bg-amber-400/95 border-2 border-white shadow-[0_4px_14px_rgba(0,0,0,0.5)]"
+                />
+              </div>
+              {!activeControlInVehicleOrTrain && (
+                <button
+                  type="button"
+                  onPointerDown={() => {
+                    const next = !sprintLocked;
+                    setSprintLocked(next);
+                    touchInputRef.current.sprint = next;
+                  }}
+                  className={`pointer-events-auto mb-1 w-14 h-14 rounded-2xl border-2 text-[10px] font-extrabold flex flex-col items-center justify-center gap-0.5 shadow-lg active:scale-95 transition-transform touch-none ${
+                    sprintLocked
+                      ? 'bg-amber-400 text-slate-950 border-white'
+                      : 'bg-slate-950/78 text-slate-100 border-white/25'
+                  }`}
+                >
+                  <Footprints className="w-4 h-4" />
+                  <span>БІГ</span>
+                </button>
+              )}
+            </>
           )}
         </div>
 
-        <div className="flex-1 flex flex-col items-center gap-2 pb-1">
+        {/* CENTER: Subtitle + contextual action button */}
+        <div className="flex-1 flex flex-col items-center gap-1.5 pb-1 min-w-0">
           {subtitle && (
-            <div className="max-w-md rounded-xl bg-[#0c101a]/92 border border-white/14 px-4 py-2 text-center shadow-lg">
+            <div className="max-w-md rounded-xl gta-panel px-3.5 py-1.5 text-center">
               <span className="text-xs font-bold text-amber-400">
                 {subtitle.speaker}:{' '}
               </span>
@@ -1443,14 +1493,14 @@ export const HUD: React.FC<HUDProps> = ({
               onClick={() => {
                 touchInputRef.current.actionQueued = true;
               }}
-              className={`pointer-events-auto flex items-center gap-2 rounded-xl font-display font-bold text-xs md:text-sm px-4 py-2 shadow-lg cursor-pointer whitespace-nowrap ${
+              className={`pointer-events-auto flex items-center gap-2 rounded-2xl font-display font-extrabold text-xs md:text-sm px-4 py-2.5 border-2 border-white/60 shadow-[0_0_0_1.5px_rgba(0,0,0,0.75),0_8px_20px_rgba(0,0,0,0.5)] cursor-pointer whitespace-nowrap active:scale-95 transition-transform ${
                 hud.actionKind === 'car_steal'
-                  ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                  ? 'bg-rose-500 text-white'
                   : hud.actionKind === 'charge_phone'
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                  ? 'bg-emerald-500 text-slate-950'
                   : hud.actionKind === 'train_board' || hud.actionKind === 'train_exit'
-                  ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
-                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'bg-amber-400 text-slate-950'
               }`}
             >
               {hud.actionKind === 'car_enter' ||
@@ -1476,131 +1526,246 @@ export const HUD: React.FC<HUDProps> = ({
               ) : (
                 <Compass className="w-4 h-4" />
               )}
-              <span>[E] {hud.actionPrompt}</span>
+              <span>{hud.actionPrompt}</span>
             </button>
           )}
         </div>
 
-        <div className="w-32 md:w-36 flex flex-col items-end gap-2">
+        {/* RIGHT THUMB: Ergonomic GTA mobile action cluster */}
+        <div className="flex items-end justify-end">
           {showTouchPad && (
-            <div className="pointer-events-auto grid grid-cols-2 gap-2">
-              {hud.onBike ? (
+            hud.inVehicle ? (
+              <div className="pointer-events-auto flex items-end gap-2 touch-none">
+                {/* Secondary column: Exit + Horn/Bell + Wheelie/Hop */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex gap-2 justify-end">
+                    <button
+                      type="button"
+                      onPointerDown={() => {
+                        touchInputRef.current.hornQueued = true;
+                      }}
+                      className="w-14 h-14 rounded-full bg-sky-500/90 border-2 border-white/60 text-white shadow-lg flex flex-col items-center justify-center text-[9px] font-extrabold active:scale-95 transition-transform"
+                    >
+                      {hud.onBike ? <Bell className="w-4 h-4" /> : <Megaphone className="w-4 h-4" />}
+                      <span>{hud.onBike ? 'ДЗВІН' : 'ГУДОК'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onPointerDown={() => {
+                        touchInputRef.current.actionQueued = true;
+                      }}
+                      className="w-14 h-14 rounded-full bg-rose-600/92 border-2 border-white/60 text-white shadow-lg flex flex-col items-center justify-center text-[9px] font-extrabold active:scale-95 transition-transform"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>ВИХІД</span>
+                    </button>
+                  </div>
+                  <div className="flex gap-2 justify-end items-end">
+                    {hud.onBike ? (
+                      <>
+                        <button
+                          type="button"
+                          onPointerDown={() => {
+                            touchInputRef.current.jumpQueued = true;
+                          }}
+                          className="w-14 h-14 rounded-full bg-amber-400/92 border-2 border-white/70 text-slate-950 shadow-lg flex flex-col items-center justify-center text-[9px] font-extrabold active:scale-95"
+                        >
+                          <ArrowUp className="w-4 h-4" />
+                          <span>ХОП</span>
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={() => {
+                            touchInputRef.current.wheelieHeld = true;
+                          }}
+                          onPointerUp={() => {
+                            touchInputRef.current.wheelieHeld = false;
+                          }}
+                          onPointerCancel={() => {
+                            touchInputRef.current.wheelieHeld = false;
+                          }}
+                          onPointerLeave={() => {
+                            touchInputRef.current.wheelieHeld = false;
+                          }}
+                          className={`w-16 h-16 rounded-full border-2 text-[10px] font-extrabold flex flex-col items-center justify-center shadow-lg active:scale-95 ${
+                            hud.wheelieActive
+                              ? 'bg-emerald-300 text-slate-950 border-white'
+                              : 'bg-emerald-600/92 text-white border-white/65'
+                          }`}
+                        >
+                          <Bike className="w-5 h-5" />
+                          <span>ВІЛІ</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onPointerDown={() => {
+                          pedalYRef.current = 1;
+                          setBrakePressed(true);
+                          syncMoveY();
+                        }}
+                        onPointerUp={() => {
+                          pedalYRef.current = 0;
+                          setBrakePressed(false);
+                          syncMoveY();
+                        }}
+                        onPointerCancel={() => {
+                          pedalYRef.current = 0;
+                          setBrakePressed(false);
+                          syncMoveY();
+                        }}
+                        onPointerLeave={() => {
+                          pedalYRef.current = 0;
+                          setBrakePressed(false);
+                          syncMoveY();
+                        }}
+                        className={`w-16 h-16 rounded-2xl border-2 text-[10px] font-extrabold flex items-center justify-center shadow-lg ${
+                          brakePressed
+                            ? 'bg-rose-400 text-slate-950 border-white scale-95'
+                            : 'bg-rose-600/88 text-white border-white/60'
+                        }`}
+                      >
+                        ТОРМОЗ
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Big vertical GAS pedal */}
                 <button
                   type="button"
                   onPointerDown={() => {
-                    touchInputRef.current.wheelieHeld = true;
+                    pedalYRef.current = -1;
+                    setGasPressed(true);
+                    syncMoveY();
                   }}
                   onPointerUp={() => {
-                    touchInputRef.current.wheelieHeld = false;
+                    pedalYRef.current = 0;
+                    setGasPressed(false);
+                    syncMoveY();
                   }}
                   onPointerCancel={() => {
-                    touchInputRef.current.wheelieHeld = false;
+                    pedalYRef.current = 0;
+                    setGasPressed(false);
+                    syncMoveY();
                   }}
                   onPointerLeave={() => {
-                    touchInputRef.current.wheelieHeld = false;
+                    pedalYRef.current = 0;
+                    setGasPressed(false);
+                    syncMoveY();
                   }}
-                  className={`w-12 h-12 rounded-full border text-[10px] font-bold flex items-center justify-center touch-none ${
-                    hud.wheelieActive
-                      ? 'bg-emerald-400 text-slate-950 border-white'
-                      : 'bg-emerald-600/88 text-white border-white/30'
+                  className={`w-18 h-28 rounded-2xl border-2 text-xs font-extrabold flex flex-col items-center justify-center gap-1 shadow-[0_0_0_1.5px_rgba(0,0,0,0.65),0_8px_20px_rgba(0,0,0,0.5)] ${
+                    gasPressed
+                      ? 'bg-emerald-300 text-slate-950 border-white scale-95'
+                      : 'bg-emerald-500/92 text-slate-950 border-white/75'
                   }`}
                 >
-                  ВІЛІ
+                  <ArrowUp className="w-6 h-6" />
+                  <span>ГАЗ</span>
                 </button>
-              ) : hud.ridingTrain ? (
+              </div>
+            ) : hud.ridingTrain ? (
+              <div className="pointer-events-auto flex items-end gap-2 touch-none">
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onPointerDown={() => {
+                      touchInputRef.current.hornQueued = true;
+                    }}
+                    className="w-14 h-14 rounded-full bg-sky-500/92 border-2 border-white/60 text-white shadow-lg flex flex-col items-center justify-center text-[9px] font-extrabold active:scale-95"
+                  >
+                    <Megaphone className="w-4 h-4" />
+                    <span>ГУДОК</span>
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={() => {
+                      touchInputRef.current.actionQueued = true;
+                    }}
+                    className="w-14 h-14 rounded-full bg-rose-600/92 border-2 border-white/60 text-white shadow-lg flex flex-col items-center justify-center text-[9px] font-extrabold active:scale-95"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>ВИХІД</span>
+                  </button>
+                </div>
                 <button
                   type="button"
                   onPointerDown={() => {
                     touchInputRef.current.trainModeToggleQueued = true;
                   }}
-                  className={`w-12 h-12 rounded-full border text-[9px] font-bold flex items-center justify-center ${
+                  className={`w-20 h-20 rounded-full border-2 text-xs font-extrabold flex flex-col items-center justify-center gap-0.5 shadow-xl active:scale-95 ${
                     hud.trainRideMode === 'roof'
-                      ? 'bg-amber-500 text-slate-950 border-white'
-                      : 'bg-sky-600/88 text-white border-white/30'
+                      ? 'bg-amber-400 text-slate-950 border-white'
+                      : 'bg-sky-500 text-slate-950 border-white'
                   }`}
                 >
-                  {hud.trainRideMode === 'roof' ? 'САЛОН' : 'ЗАЦЕП'}
+                  <Train className="w-6 h-6" />
+                  <span>{hud.trainRideMode === 'roof' ? 'САЛОН' : 'ЗАЦЕП'}</span>
                 </button>
-              ) : !hud.inVehicle ? (
-                <button
-                  type="button"
-                  onPointerDown={() => {
-                    touchInputRef.current.attackQueued = true;
-                  }}
-                  className="w-12 h-12 rounded-full bg-rose-500/88 text-white border border-white/30 text-[10px] font-bold flex flex-col items-center justify-center leading-tight"
-                >
-                  <Swords className="w-3.5 h-3.5" />
-                  <span>УДАР</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onPointerDown={() => {
-                    const next = !sprintLocked;
-                    setSprintLocked(next);
-                    touchInputRef.current.sprint = next;
-                  }}
-                  className={`w-12 h-12 rounded-full border text-[11px] font-bold flex items-center justify-center ${
-                    sprintLocked
-                      ? 'bg-amber-500 text-slate-950 border-white'
-                      : 'bg-slate-900/78 text-white border-white/25'
-                  }`}
-                >
-                  БІГ
-                </button>
-              )}
-              <button
-                type="button"
-                onPointerDown={() => {
-                  if (activeControlInVehicleOrTrain) {
-                    touchInputRef.current.hornQueued = true;
-                  } else {
-                    touchInputRef.current.actionQueued = true;
-                  }
-                }}
-                className="w-12 h-12 rounded-full bg-sky-500/88 text-white border border-white/30 text-[10px] font-bold flex items-center justify-center"
-              >
-                {hud.onBike
-                  ? 'ДЗВІН'
-                  : activeControlInVehicleOrTrain
-                  ? 'ГУДОК'
-                  : hud.actionKind === 'car_steal'
-                  ? 'КРАСТИ'
-                  : 'ДІЯ'}
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => {
-                  if (activeControlInVehicleOrTrain) {
-                    touchInputRef.current.actionQueued = true;
-                  } else {
-                    setPhoneOpen((v) => !v);
-                  }
-                }}
-                className={`w-12 h-12 rounded-full border text-[10px] font-bold flex items-center justify-center ${
-                  activeControlInVehicleOrTrain
-                    ? 'bg-rose-500/88 text-white border-white/30'
-                    : 'bg-indigo-600/88 text-white border-white/30'
-                }`}
-              >
-                {activeControlInVehicleOrTrain ? 'ВИХІД' : 'ТЕЛ'}
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => {
-                  touchInputRef.current.jumpQueued = true;
-                }}
-                className="w-12 h-12 rounded-full bg-emerald-500/88 text-slate-950 border border-white/30 text-[11px] font-bold flex items-center justify-center"
-              >
-                {hud.onBike
-                  ? 'ХОП'
-                  : hud.inVehicle
-                  ? 'СТОП'
-                  : hud.ridingTrain
-                  ? 'ОГЛЯД'
-                  : 'СТРИБ'}
-              </button>
-            </div>
+              </div>
+            ) : (
+              /* ON-FOOT ergonomic GTA arc */
+              <div className="pointer-events-auto flex items-end gap-2 touch-none">
+                <div className="flex flex-col gap-2 items-end">
+                  <button
+                    type="button"
+                    onPointerDown={() => setPhoneOpen((v) => !v)}
+                    className="w-13 h-13 rounded-full bg-indigo-600/92 border-2 border-white/55 text-white shadow-lg flex flex-col items-center justify-center text-[9px] font-extrabold active:scale-95"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>ТЕЛ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={() => {
+                      touchInputRef.current.actionQueued = true;
+                    }}
+                    className={`w-16 h-16 rounded-full border-2 shadow-lg flex flex-col items-center justify-center text-[10px] font-extrabold active:scale-95 ${
+                      hud.actionKind === 'car_steal'
+                        ? 'bg-rose-500 text-white border-white'
+                        : hud.actionPrompt
+                        ? 'bg-amber-400 text-slate-950 border-white'
+                        : 'bg-sky-600/88 text-white border-white/55'
+                    }`}
+                  >
+                    {hud.actionKind === 'car_enter' || hud.actionKind === 'car_steal' ? (
+                      <Car className="w-5 h-5" />
+                    ) : hud.actionKind === 'bike_enter' ? (
+                      <Bike className="w-5 h-5" />
+                    ) : hud.actionKind === 'train_board' ? (
+                      <Train className="w-5 h-5" />
+                    ) : (
+                      <Compass className="w-5 h-5" />
+                    )}
+                    <span>{hud.actionKind === 'car_steal' ? 'КРАСТИ' : 'ДІЯ'}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-2 items-center">
+                  <button
+                    type="button"
+                    onPointerDown={() => {
+                      touchInputRef.current.jumpQueued = true;
+                    }}
+                    className="w-15 h-15 rounded-full bg-emerald-500/92 border-2 border-white/65 text-slate-950 shadow-lg flex flex-col items-center justify-center text-[10px] font-extrabold active:scale-95"
+                  >
+                    <ArrowUp className="w-5 h-5" />
+                    <span>СТРИБ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={() => {
+                      touchInputRef.current.attackQueued = true;
+                    }}
+                    className="w-18 h-18 rounded-full bg-rose-500/94 border-2 border-white/75 text-white shadow-[0_0_0_2px_rgba(0,0,0,0.6),0_8px_22px_rgba(0,0,0,0.55)] flex flex-col items-center justify-center text-[11px] font-extrabold active:scale-90 transition-transform"
+                  >
+                    <Swords className="w-6 h-6" />
+                    <span>УДАР</span>
+                  </button>
+                </div>
+              </div>
+            )
           )}
         </div>
       </div>

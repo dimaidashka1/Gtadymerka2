@@ -33,6 +33,8 @@ interface GameCanvasProps {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onSelectHero: (idx: number) => void;
   onSelectWeapon?: (w: WeaponKind) => void;
+  onLoadProgress?: (pct: number) => void;
+  onReady?: () => void;
   teleportTargetRef: React.MutableRefObject<{ x: number; z: number } | null>;
   clearWantedRef: React.MutableRefObject<boolean>;
   summonTrainRef: React.MutableRefObject<TrainType | 'random' | null>;
@@ -96,6 +98,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onHudUpdate,
   onSelectHero,
   onSelectWeapon,
+  onLoadProgress,
+  onReady,
   teleportTargetRef,
   clearWantedRef,
   summonTrainRef,
@@ -109,6 +113,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const onHudRef = useRef(onHudUpdate);
   const onSelectHeroRef = useRef(onSelectHero);
   const onSelectWeaponRef = useRef(onSelectWeapon);
+  const onLoadProgressRef = useRef(onLoadProgress);
+  const onReadyRef = useRef(onReady);
 
   activeHeroRef.current = activeHeroIndex;
   timeOfDayRef.current = timeOfDay;
@@ -116,82 +122,101 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onHudRef.current = onHudUpdate;
   onSelectHeroRef.current = onSelectHero;
   onSelectWeaponRef.current = onSelectWeapon;
+  onLoadProgressRef.current = onLoadProgress;
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = (() => {
-      try {
-        const probe = document.createElement('canvas');
-        const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-        if (!gl) return true;
-        const ext = gl.getExtension('WEBGL_debug_renderer_info');
-        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-        const gpu = String(gl.getParameter(param));
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-      } catch {
-        return true;
-      }
-    })();
+    let outerDisposed = false;
+    let cleanupInner: (() => void) | null = null;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // Rich cinematic GTA-6 exposure — warm vivid clarity without blinding glare
-    renderer.toneMappingExposure = 0.98;
-    const pixelRatio = isSoftwareGl
-      ? 1
-      : Math.min(window.devicePixelRatio || 1, 2.5);
-    renderer.setPixelRatio(pixelRatio);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    container.appendChild(renderer.domElement);
+    const initTimer = window.setTimeout(() => {
+      if (outerDisposed || !container) return;
+      onLoadProgressRef.current?.(18);
 
-    const onLost = (e: Event) => {
-      e.preventDefault();
-      setContextLost(true);
-    };
-    const onRestored = () => {
-      setContextLost(false);
-    };
-    renderer.domElement.addEventListener('webglcontextlost', onLost);
-    renderer.domElement.addEventListener('webglcontextrestored', onRestored);
+      const isMobile =
+        /Android|webOS|Mobile|Redmi|Xiaomi/i.test(navigator.userAgent || '') ||
+        (('ontouchstart' in window || (navigator.maxTouchPoints ?? 0) > 0) &&
+          Math.min(window.innerWidth, window.innerHeight) < 620);
 
-    const scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.34;
-    roomEnv.dispose();
-    pmrem.dispose();
+      const isSoftwareGl = (() => {
+        try {
+          const probe = document.createElement('canvas');
+          const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+          if (!gl) return true;
+          const ext = gl.getExtension('WEBGL_debug_renderer_info');
+          const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+          const gpu = String(gl.getParameter(param));
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+          return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        } catch {
+          return true;
+        }
+      })();
 
-    const camera = new THREE.PerspectiveCamera(
-      60,
-      container.clientWidth / Math.max(1, container.clientHeight),
-      0.25,
-      3600,
-    );
+      const renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+        alpha: false,
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      // Bright, vivid, comfortable exposure on both Redmi AMOLED/IPS & desktop displays
+      renderer.toneMappingExposure = isMobile ? 1.04 : 0.98;
+      const pixelRatio = isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2.25);
+      renderer.setPixelRatio(pixelRatio);
+      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.domElement.style.display = 'block';
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+      container.appendChild(renderer.domElement);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const world = buildDymerkaWorld(scene, maxAniso);
+      const onLost = (e: Event) => {
+        e.preventDefault();
+        setContextLost(true);
+      };
+      const onRestored = () => {
+        setContextLost(false);
+      };
+      renderer.domElement.addEventListener('webglcontextlost', onLost);
+      renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
-    // ALL 4 main heroes exist and live their own autonomous lives simultaneously!
-    const heroRigs: CharacterRig[] = HERO_CHARACTERS.map((def) => {
-      const rig = buildCharacterRig(def, world.textures.contactShadow, maxAniso);
-      rig.root.visible = true;
-      scene.add(rig.root);
-      return rig;
-    });
+      onLoadProgressRef.current?.(36);
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#22304d');
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
+      scene.environment = envTex;
+      scene.environmentIntensity = isMobile ? 0.44 : 0.34;
+      roomEnv.dispose();
+      pmrem.dispose();
+
+      const camera = new THREE.PerspectiveCamera(
+        60,
+        container.clientWidth / Math.max(1, container.clientHeight),
+        0.25,
+        3600,
+      );
+
+      onLoadProgressRef.current?.(54);
+      const maxAniso = Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
+      const world = buildDymerkaWorld(scene, maxAniso, { isMobile });
+      onLoadProgressRef.current?.(82);
+
+      // ALL 4 main heroes exist and live their own autonomous lives simultaneously!
+      const heroRigs: CharacterRig[] = HERO_CHARACTERS.map((def) => {
+        const rig = buildCharacterRig(def, world.textures.contactShadow, maxAniso);
+        rig.root.visible = true;
+        scene.add(rig.root);
+        return rig;
+      });
 
     const heroAgents = [
       {
@@ -279,101 +304,196 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Pool for LAN Beta remote player avatars
     const remoteRigs = new Map<string, { rig: CharacterRig; heroIndex: number }>();
 
-    // Ultra-crisp zero-pixelation pipeline: WebGL2 MSAA + Soft Bloom + GTA-6 Color Grade & Sharpen + FXAA
+    // Mobile-safe Bloom + GLSL Color Grading pipeline (works on Redmi/Android APK & desktop!):
+    // Uses UnsignedByteType + samples:0 on mobile + half-res UnrealBloomPass + framebuffer check
+    // with automatic zero-black-screen fallback to native renderer.render(scene, camera).
     let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
     let fxaaPass: ShaderPass | null = null;
     let gradePass: ShaderPass | null = null;
     let msaaTarget: THREE.WebGLRenderTarget | null = null;
+
+    const applyColorGradePreset = (mode: TimeOfDay) => {
+      if (!gradePass) return;
+      const u = gradePass.material.uniforms;
+      if (mode === 'sunset') {
+        u.uShadowTint.value.set(-0.012, 0.002, 0.024);
+        u.uHighlightTint.value.set(0.028, 0.012, -0.014);
+        u.uVibrance.value = 0.19;
+        u.uContrast.value = 1.07;
+        u.uSaturation.value = 1.08;
+        u.uVignette.value = 0.14;
+        if (bloomPass) {
+          bloomPass.strength = isMobile ? 0.2 : 0.26;
+          bloomPass.threshold = 0.84;
+        }
+        renderer.toneMappingExposure = isMobile ? 1.05 : 1.0;
+      } else if (mode === 'day') {
+        u.uShadowTint.value.set(-0.01, 0.006, 0.02);
+        u.uHighlightTint.value.set(0.016, 0.014, 0.002);
+        u.uVibrance.value = 0.16;
+        u.uContrast.value = 1.05;
+        u.uSaturation.value = 1.04;
+        u.uVignette.value = 0.1;
+        if (bloomPass) {
+          bloomPass.strength = isMobile ? 0.14 : 0.18;
+          bloomPass.threshold = 0.88;
+        }
+        renderer.toneMappingExposure = isMobile ? 1.03 : 0.98;
+      } else {
+        u.uShadowTint.value.set(-0.014, 0.008, 0.032);
+        u.uHighlightTint.value.set(0.024, 0.018, -0.01);
+        u.uVibrance.value = 0.22;
+        u.uContrast.value = 1.09;
+        u.uSaturation.value = 1.1;
+        u.uVignette.value = 0.18;
+        if (bloomPass) {
+          bloomPass.strength = isMobile ? 0.28 : 0.34;
+          bloomPass.threshold = 0.78;
+        }
+        renderer.toneMappingExposure = isMobile ? 1.1 : 1.04;
+      }
+    };
+
     if (!isSoftwareGl) {
-      const initW = Math.max(1, Math.floor(container.clientWidth * pixelRatio));
-      const initH = Math.max(1, Math.floor(container.clientHeight * pixelRatio));
-      const isWebGL2 = Boolean(renderer.capabilities.isWebGL2);
-      msaaTarget = new THREE.WebGLRenderTarget(initW, initH, {
-        type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
-        samples: isWebGL2 ? 4 : 0,
-      });
-      composer = new EffectComposer(renderer, msaaTarget);
-      composer.setPixelRatio(pixelRatio);
-      composer.setSize(container.clientWidth, container.clientHeight);
-      composer.addPass(new RenderPass(scene, camera));
+      try {
+        const initW = Math.max(1, Math.floor(container.clientWidth * pixelRatio));
+        const initH = Math.max(1, Math.floor(container.clientHeight * pixelRatio));
+        const isWebGL2 = Boolean(renderer.capabilities.isWebGL2);
+        // Critical Redmi/Android safety: NEVER use HalfFloatType or MSAA samples on mobile WebViews
+        msaaTarget = new THREE.WebGLRenderTarget(initW, initH, {
+          type: THREE.UnsignedByteType,
+          format: THREE.RGBAFormat,
+          samples: !isMobile && isWebGL2 ? 4 : 0,
+          depthBuffer: true,
+          stencilBuffer: false,
+        });
 
-      const bloom = new UnrealBloomPass(
-        new THREE.Vector2(container.clientWidth, container.clientHeight),
-        0.22,
-        0.36,
-        0.88,
-      );
-      composer.addPass(bloom);
+        composer = new EffectComposer(renderer, msaaTarget);
+        composer.setPixelRatio(pixelRatio);
+        composer.setSize(container.clientWidth, container.clientHeight);
+        composer.addPass(new RenderPass(scene, camera));
 
-      const CinematicGradeShader = {
-        uniforms: {
-          tDiffuse: { value: null },
-          uResolution: { value: new THREE.Vector2(initW, initH) },
-          uSharpen: { value: 0.22 },
-          uVibrance: { value: 0.14 },
-          uContrast: { value: 1.04 },
-          uVignette: { value: 0.16 },
-        },
-        vertexShader: `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform sampler2D tDiffuse;
-          uniform vec2 uResolution;
-          uniform float uSharpen;
-          uniform float uVibrance;
-          uniform float uContrast;
-          uniform float uVignette;
-          varying vec2 vUv;
+        // Half-resolution bloom keeps Android/Redmi FPS smooth while delivering crisp light glow
+        bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(
+            Math.max(1, Math.floor(container.clientWidth * 0.5)),
+            Math.max(1, Math.floor(container.clientHeight * 0.5)),
+          ),
+          isMobile ? 0.2 : 0.26,
+          0.36,
+          0.84,
+        );
+        composer.addPass(bloomPass);
 
-          void main() {
-            vec2 px = 1.0 / max(uResolution, vec2(1.0));
-            vec3 c = texture2D(tDiffuse, vUv).rgb;
-            vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb;
-            vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
-            vec3 e = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb;
-            vec3 w = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb;
+        const CinematicGradeShader = {
+          uniforms: {
+            tDiffuse: { value: null },
+            uResolution: { value: new THREE.Vector2(initW, initH) },
+            uSharpen: { value: isMobile ? 0.14 : 0.22 },
+            uVibrance: { value: 0.19 },
+            uSaturation: { value: 1.08 },
+            uContrast: { value: 1.07 },
+            uVignette: { value: 0.14 },
+            uShadowTint: { value: new THREE.Vector3(-0.012, 0.002, 0.024) },
+            uHighlightTint: { value: new THREE.Vector3(0.028, 0.012, -0.014) },
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform sampler2D tDiffuse;
+            uniform vec2 uResolution;
+            uniform float uSharpen;
+            uniform float uVibrance;
+            uniform float uSaturation;
+            uniform float uContrast;
+            uniform float uVignette;
+            uniform vec3 uShadowTint;
+            uniform vec3 uHighlightTint;
+            varying vec2 vUv;
 
-            // Subtle crisp edge-aware unsharp clarity (zero blurriness or halos)
-            vec3 blur = (n + s + e + w) * 0.25;
-            vec3 detail = clamp(c - blur, vec3(-0.18), vec3(0.18));
-            vec3 col = max(vec3(0.0), c + detail * uSharpen);
+            void main() {
+              vec2 px = 1.0 / max(uResolution, vec2(1.0));
+              vec3 c = texture2D(tDiffuse, vUv).rgb;
+              vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb;
+              vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
+              vec3 e = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb;
+              vec3 w = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb;
 
-            // GTA-6 warm-highlight / cool-shadow split tone
-            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-            col += mix(vec3(-0.008, 0.004, 0.018), vec3(0.022, 0.010, -0.010), smoothstep(0.15, 0.85, luma));
+              // Subtle unsharp-mask clarity
+              vec3 blur = (n + s + e + w) * 0.25;
+              vec3 detail = clamp(c - blur, vec3(-0.16), vec3(0.16));
+              vec3 col = max(vec3(0.0), c + detail * uSharpen);
 
-            // Natural vibrance boost
-            float maxC = max(col.r, max(col.g, col.b));
-            float minC = min(col.r, min(col.g, col.b));
-            float sat = maxC - minC;
-            col = mix(vec3(luma), col, 1.0 + uVibrance * (1.0 - sat));
+              // Split-tone color grading (cool winter shadows, warm golden highlights)
+              float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+              col += mix(uShadowTint, uHighlightTint, smoothstep(0.18, 0.86, luma));
 
-            // Gentle filmic contrast S-curve
-            col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 4.0);
+              // Natural vibrance + global saturation
+              float maxC = max(col.r, max(col.g, col.b));
+              float minC = min(col.r, min(col.g, col.b));
+              float sat = maxC - minC;
+              col = mix(vec3(luma), col, uSaturation + uVibrance * (1.0 - sat));
 
-            // Very soft edge vignette to frame the 3D scene
-            vec2 centered = vUv - 0.5;
-            float vig = 1.0 - dot(centered, centered) * uVignette * 2.0;
-            col *= clamp(vig, 0.82, 1.0);
+              // Filmic S-curve contrast
+              vec3 sCurve = col * col * (3.0 - 2.0 * col);
+              col = mix(col, sCurve, 0.16);
+              col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 4.0);
 
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      };
-      gradePass = new ShaderPass(CinematicGradeShader);
-      composer.addPass(gradePass);
+              // Gentle cinematic vignette
+              vec2 centered = vUv - 0.5;
+              float vig = 1.0 - dot(centered, centered) * uVignette * 2.0;
+              col *= clamp(vig, 0.82, 1.0);
 
-      fxaaPass = new ShaderPass(FXAAShader);
-      fxaaPass.material.uniforms.resolution.value.set(1 / initW, 1 / initH);
-      composer.addPass(fxaaPass);
+              gl_FragColor = vec4(col, 1.0);
+            }
+          `,
+        };
+        gradePass = new ShaderPass(CinematicGradeShader);
+        composer.addPass(gradePass);
+        applyColorGradePreset(timeOfDayRef.current);
 
-      composer.addPass(new OutputPass());
-      renderer.compile(scene, camera);
+        if (!isMobile) {
+          fxaaPass = new ShaderPass(FXAAShader);
+          fxaaPass.material.uniforms.resolution.value.set(1 / initW, 1 / initH);
+          composer.addPass(fxaaPass);
+        }
+
+        composer.addPass(new OutputPass());
+
+        // Validate both composer & UnrealBloomPass framebuffers to prevent black screen on strict mobile drivers
+        const gl = renderer.getContext();
+        renderer.setRenderTarget(composer.readBuffer);
+        let fbOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        if (fbOk && bloomPass.renderTargetsHorizontal?.length) {
+          renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[0]);
+          fbOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        }
+        renderer.setRenderTarget(null);
+        if (!fbOk) {
+          composer.dispose();
+          composer = null;
+          bloomPass = null;
+          gradePass = null;
+          fxaaPass = null;
+          msaaTarget.dispose();
+          msaaTarget = null;
+        }
+      } catch {
+        composer = null;
+        bloomPass = null;
+        gradePass = null;
+        fxaaPass = null;
+        if (msaaTarget) {
+          msaaTarget.dispose();
+          msaaTarget = null;
+        }
+      }
     }
 
     const player = {
@@ -508,7 +628,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (!container) return;
       const w = container.clientWidth;
       const h = Math.max(1, container.clientHeight);
-      const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.5);
+      const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2.25);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(pr);
@@ -516,6 +636,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (composer) {
         composer.setPixelRatio(pr);
         composer.setSize(w, h);
+      }
+      if (bloomPass) {
+        bloomPass.setSize(
+          Math.max(1, Math.floor(w * 0.5)),
+          Math.max(1, Math.floor(h * 0.5)),
+        );
       }
       const pw = Math.max(1, Math.floor(w * pr));
       const ph = Math.max(1, Math.floor(h * pr));
@@ -899,6 +1025,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (timeOfDayRef.current !== lastTimeMode) {
         lastTimeMode = timeOfDayRef.current;
         world.setTimeOfDay(lastTimeMode, scene);
+        applyColorGradePreset(lastTimeMode);
       }
 
       if (summonTrainRef.current) {
@@ -1924,9 +2051,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       if (composer && !isSoftwareGl) {
-        composer.render();
+        try {
+          composer.render();
+        } catch {
+          composer = null;
+          renderer.render(scene, camera);
+        }
       } else {
         renderer.render(scene, camera);
+      }
+
+      if (!firstFrameSent) {
+        firstFrameSent = true;
+        onLoadProgressRef.current?.(100);
+        onReadyRef.current?.();
       }
 
       if (isSoftwareGl) {
@@ -1936,13 +2074,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
+    let firstFrameSent = false;
     if (isSoftwareGl) {
       afterDraw(tick);
     } else {
       frameId = requestAnimationFrame(tick);
     }
 
-    return () => {
+    cleanupInner = () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
@@ -1973,6 +2112,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
+    };
+    }, 16);
+
+    return () => {
+      outerDisposed = true;
+      window.clearTimeout(initTimer);
+      if (cleanupInner) cleanupInner();
     };
   }, [audio, lanClient, teleportTargetRef, clearWantedRef, summonTrainRef, touchInputRef, selectedWeaponRef]);
 
